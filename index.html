@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BLENDER-NET Control</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --text: #16181d; --muted: #6b7280;
+    --line: #e4e6eb; --accent: #2563eb; --accent-text: #ffffff;
+    --ok: #16a34a; --warn: #d97706; --err: #dc2626;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --card: #181b21; --text: #eceef2; --muted: #9aa1ad;
+      --line: #2a2f38; --accent: #4f8cff; --accent-text: #0b0d10;
+      --ok: #34d399; --warn: #fbbf24; --err: #f87171;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+    padding: max(16px, env(safe-area-inset-top)) 16px 32px;
+  }
+  main { max-width: 480px; margin: 0 auto; display: grid; gap: 14px; }
+  h1 { font-size: 22px; margin: 4px 0 0; }
+  .sub { color: var(--muted); font-size: 14px; margin: 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
+  .card h2 { font-size: 15px; margin: 0 0 12px; color: var(--muted); font-weight: 600; }
+  .status { display: flex; align-items: center; gap: 10px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.on { background: var(--ok); } .dot.busy { background: var(--warn); }
+  .status b { flex: 1; }
+  button {
+    font: inherit; border: 0; border-radius: 12px; padding: 12px 16px; cursor: pointer;
+    background: var(--accent); color: var(--accent-text); font-weight: 600;
+  }
+  button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  button:disabled { opacity: .45; cursor: default; }
+  .big { width: 100%; margin-top: 12px; padding: 14px; font-size: 17px; }
+  .power-val { font-size: 40px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; direction: ltr; }
+  .power-val small { font-size: 18px; color: var(--muted); font-weight: 500; }
+  input[type=range] { width: 100%; accent-color: var(--accent); height: 32px; direction: ltr; }
+  .scale { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; direction: ltr; }
+  .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .seg button { background: transparent; color: var(--text); border: 1px solid var(--line); padding: 14px 8px; }
+  .seg button.active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  .seg small { display: block; font-weight: 400; opacity: .8; font-size: 12px; }
+  .note { font-size: 13px; color: var(--muted); margin: 10px 0 0; }
+  .applied { font-size: 13px; color: var(--muted); text-align: center; margin-top: 6px; min-height: 1.2em; }
+  #log { font: 12px/1.5 ui-monospace, Menlo, monospace; color: var(--muted); max-height: 140px; overflow: auto; white-space: pre-wrap; direction: ltr; text-align: left; margin: 0; }
+  .err { color: var(--err); }
+  .unsupported { border-color: var(--err); }
+  .controls[aria-disabled=true] { opacity: .5; pointer-events: none; }
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <h1>BLENDER-NET</h1>
+    <p class="sub">שליטה בהתקן דרך Bluetooth</p>
+  </div>
+
+  <div class="card unsupported" id="noBt" hidden>
+    <b>הדפדפן הזה לא תומך ב-Web Bluetooth.</b>
+    <p class="note">באייפון: פתח את הדף באפליקציה <b>Bluefy</b> (חינם ב-App Store). במחשב: Chrome או Edge.</p>
+  </div>
+
+  <div class="card">
+    <div class="status">
+      <span class="dot" id="dot"></span>
+      <b id="statusText">לא מחובר</b>
+      <button class="secondary" id="disconnectBtn" hidden>נתק</button>
+    </div>
+    <button class="big" id="connectBtn">התחבר להתקן</button>
+    <p class="note">בחיבור הראשון הטלפון יבקש את קוד הצימוד של ההתקן.</p>
+  </div>
+
+  <div class="controls" id="controls" aria-disabled="true">
+    <div class="card">
+      <h2>עוצמת שידור</h2>
+      <div class="power-val" id="powerVal">0 <small>dBm</small></div>
+      <input type="range" id="power" min="0" max="12" step="1" value="6" aria-label="עוצמת שידור">
+      <div class="scale"><span>-40</span><span>0</span><span>+8</span></div>
+      <div class="presets">
+        <button class="secondary" data-dbm="-20">חלש</button>
+        <button class="secondary" data-dbm="0">רגיל</button>
+        <button class="secondary" data-dbm="8">מקסימום</button>
+      </div>
+      <div class="applied" id="powerApplied"></div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <h2>מצב חיבור</h2>
+      <div class="seg" id="mode">
+        <button data-mode="0">מהיר<small>תגובה מיידית</small></button>
+        <button data-mode="1">חיסכון<small>פחות סוללה</small></button>
+      </div>
+      <div class="applied" id="modeApplied"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>יומן</h2>
+    <pre id="log"></pre>
+  </div>
+</main>
+
+<script>
+const SERVICE_UUID = 'b1e0de00-0001-4c4e-8e7a-4e4554000000';
+const CONTROL_UUID = 'b1e0de00-0001-4c4e-8e7a-4e4554000001';
+const DEVICE_NAME  = 'BLENDER-NET';
+const CMD_TX_POWER = 0x01, CMD_CONN_PARAM = 0x02;
+// Tx power levels supported by nRF52840
+const STEPS  = [-40, -20, -16, -12, -8, -4, 0, 2, 4, 5, 6, 7, 8];
+
+const $ = id => document.getElementById(id);
+let device = null, chr = null, busy = false, pending = null;
+
+function log(msg, isErr) {
+  const t = new Date().toLocaleTimeString('he-IL', { hour12: false });
+  const line = document.createElement('div');
+  line.textContent = `${t}  ${msg}`;
+  if (isErr) line.className = 'err';
+  $('log').prepend(line);
+}
+
+function setStatus(state, text) {
+  $('dot').className = 'dot' + (state === 'on' ? ' on' : state === 'busy' ? ' busy' : '');
+  $('statusText').textContent = text;
+  const connected = state === 'on';
+  $('controls').setAttribute('aria-disabled', connected ? 'false' : 'true');
+  $('connectBtn').hidden = connected;
+  $('disconnectBtn').hidden = !connected;
+  $('connectBtn').disabled = state === 'busy';
+}
+
+async function connect() {
+  try {
+    setStatus('busy', 'מחפש…');
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ name: DEVICE_NAME }],
+      optionalServices: [SERVICE_UUID],
+    });
+    device.addEventListener('gattserverdisconnected', onDisconnected);
+    setStatus('busy', 'מתחבר…');
+    const server = await device.gatt.connect();
+    const svc = await server.getPrimaryService(SERVICE_UUID);
+    chr = await svc.getCharacteristic(CONTROL_UUID);
+    setStatus('on', 'מחובר ל-' + DEVICE_NAME);
+    log('connected');
+    await readLast();
+  } catch (e) {
+    setStatus('off', 'לא מחובר');
+    if (e.name !== 'NotFoundError') log(e.message || String(e), true);
+  }
+}
+
+async function readLast() {
+  try {
+    const v = await chr.readValue();   // triggers pairing if needed
+    // Saved state from flash: [0x01, dBm, 0x02, mode]
+    for (let i = 0; i + 1 < v.byteLength; i += 2) {
+      const cmd = v.getUint8(i);
+      if (cmd === CMD_TX_POWER) showPower(v.getInt8(i + 1), true);
+      if (cmd === CMD_CONN_PARAM) showMode(v.getUint8(i + 1), true);
+    }
+    log('state loaded from device');
+  } catch (e) { log('read: ' + e.message, true); }
+}
+
+function onDisconnected() {
+  chr = null;
+  setStatus('off', 'החיבור נותק');
+  log('disconnected');
+}
+
+// Writes are serialized; if a write is in flight, keep only the latest request.
+async function send(cmd, arg) {
+  if (!chr) return;
+  if (busy) { pending = [cmd, arg]; return; }
+  busy = true;
+  try {
+    await chr.writeValueWithResponse(new Uint8Array([cmd, arg & 0xff]));
+    log(`sent ${hex(cmd)} ${hex(arg & 0xff)}`);
+    if (cmd === CMD_TX_POWER) $('powerApplied').textContent = `נשמר בהתקן: ${fmt(arg)} dBm`;
+    if (cmd === CMD_CONN_PARAM) $('modeApplied').textContent = 'נשמר בהתקן: ' + (arg ? 'חיסכון' : 'מהיר');
+  } catch (e) {
+    log('write: ' + e.message, true);
+  } finally {
+    busy = false;
+    if (pending) { const p = pending; pending = null; send(...p); }
+  }
+}
+
+const hex = n => n.toString(16).padStart(2, '0').toUpperCase();
+const fmt = d => (d > 0 ? '+' : '') + d;
+
+function showPower(dbm, fromDevice) {
+  let idx = STEPS.indexOf(dbm);
+  if (idx < 0) idx = STEPS.reduce((b, v, i) => Math.abs(v - dbm) < Math.abs(STEPS[b] - dbm) ? i : b, 0);
+  $('power').value = idx;
+  $('powerVal').innerHTML = `${fmt(dbm)} <small>dBm</small>`;
+  if (fromDevice) $('powerApplied').textContent = `נוכחי: ${fmt(dbm)} dBm`;
+}
+
+function showMode(mode, fromDevice) {
+  document.querySelectorAll('#mode button').forEach(b =>
+    b.classList.toggle('active', Number(b.dataset.mode) === mode));
+  if (fromDevice) $('modeApplied').textContent = 'נוכחי: ' + (mode ? 'חיסכון' : 'מהיר');
+}
+
+// --- wire up ---
+$('power').max = STEPS.length - 1;
+$('power').value = STEPS.indexOf(0);
+$('power').addEventListener('input', e => showPower(STEPS[e.target.value]));
+$('power').addEventListener('change', e => send(CMD_TX_POWER, STEPS[e.target.value]));
+document.querySelectorAll('.presets button').forEach(b => b.addEventListener('click', () => {
+  const d = Number(b.dataset.dbm); showPower(d); send(CMD_TX_POWER, d);
+}));
+document.querySelectorAll('#mode button').forEach(b => b.addEventListener('click', () => {
+  const m = Number(b.dataset.mode); showMode(m); send(CMD_CONN_PARAM, m);
+}));
+$('connectBtn').addEventListener('click', connect);
+$('disconnectBtn').addEventListener('click', () => device && device.gatt.disconnect());
+
+if (!navigator.bluetooth) {
+  $('noBt').hidden = false;
+  $('connectBtn').disabled = true;
+}
+</script>
+</body>
+</html>
