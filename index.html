@@ -100,6 +100,16 @@
       </div>
       <div class="applied" id="modeApplied"></div>
     </div>
+
+    <div class="card" style="margin-top:14px">
+      <h2>שיבוש (Jamming)</h2>
+      <div class="seg" id="jam">
+        <button data-jam="0" class="active">כבוי</button>
+        <button data-jam="1">הפעל<small>שידור רצוף, עוצמה מקסימלית</small></button>
+      </div>
+      <p class="note">נכבה אוטומטית בכל הפעלה מחדש של ההתקן.</p>
+      <div class="applied" id="jamApplied"></div>
+    </div>
   </div>
 
   <div class="card">
@@ -112,7 +122,7 @@
 const SERVICE_UUID = 'b1e0de00-0001-4c4e-8e7a-4e4554000000';
 const CONTROL_UUID = 'b1e0de00-0001-4c4e-8e7a-4e4554000001';
 const DEVICE_NAME  = 'BLENDER-NET';
-const CMD_TX_POWER = 0x01, CMD_CONN_PARAM = 0x02;
+const CMD_TX_POWER = 0x01, CMD_CONN_PARAM = 0x02, CMD_JAMMING = 0x06;
 // Tx power levels supported by nRF52840
 const STEPS  = [-40, -20, -16, -12, -8, -4, 0, 2, 4, 5, 6, 7, 8];
 
@@ -209,6 +219,7 @@ async function send(cmd, arg) {
     log(`sent ${hex(cmd)} ${hex(arg & 0xff)}`);
     if (cmd === CMD_TX_POWER) $('powerApplied').textContent = `נשמר בהתקן: ${fmt(arg)} dBm`;
     if (cmd === CMD_CONN_PARAM) $('modeApplied').textContent = 'נשמר בהתקן: ' + (arg ? 'חיסכון' : 'מהיר');
+    if (cmd === CMD_JAMMING) $('jamApplied').textContent = arg ? '⚠️ שיבוש פעיל' : 'שיבוש כבוי';
   } catch (e) {
     log('write: ' + errText(e), true);
   } finally {
@@ -234,6 +245,11 @@ function showMode(mode, fromDevice) {
   if (fromDevice) $('modeApplied').textContent = 'נוכחי: ' + (mode ? 'חיסכון' : 'מהיר');
 }
 
+function showJamming(on) {
+  document.querySelectorAll('#jam button').forEach(b =>
+    b.classList.toggle('active', Number(b.dataset.jam) === (on ? 1 : 0)));
+}
+
 // --- wire up ---
 $('power').max = STEPS.length - 1;
 $('power').value = STEPS.indexOf(0);
@@ -244,6 +260,9 @@ document.querySelectorAll('.presets button').forEach(b => b.addEventListener('cl
 }));
 document.querySelectorAll('#mode button').forEach(b => b.addEventListener('click', () => {
   const m = Number(b.dataset.mode); showMode(m); send(CMD_CONN_PARAM, m);
+}));
+document.querySelectorAll('#jam button').forEach(b => b.addEventListener('click', () => {
+  const on = Number(b.dataset.jam); showJamming(on); send(CMD_JAMMING, on);
 }));
 $('connectBtn').addEventListener('click', connect);
 $('disconnectBtn').addEventListener('click', () => device && device.gatt.disconnect());
