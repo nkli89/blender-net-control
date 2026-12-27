@@ -63,6 +63,7 @@
     padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
   .scan-mode.scan { color: var(--warn); border-color: var(--warn); }
   .scan-mode.lock { color: var(--err); border-color: var(--err); }
+  .scan-mode.auto { color: var(--accent); border-color: var(--accent); }
   .bar { height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; margin: 12px 0 2px; }
   .bar > i { display: block; height: 100%; width: 0%; background: var(--accent);
     transition: width .95s linear; }
@@ -140,6 +141,39 @@
       <div class="applied" id="scanApplied"></div>
     </div>
 
+    <!-- ===== autonomous energy-tracking (AUTO) ===== -->
+    <div class="card" style="margin-top:14px">
+      <h2>אוטומטי — עוקב אנרגיה (ללא PC)</h2>
+      <div class="seg" id="auto">
+        <button data-auto="0" class="active">כבוי</button>
+        <button data-auto="1">אוטומטי<small>חש→משבש→חש לבד</small></button>
+      </div>
+      <p class="note">הלוח סורק את הפס, מזהה את הערוצים הפעילים ומשבש אותם בלולאה — בלי מחשב ובלי חיבור. אפשר גם דרך הכפתור הפיזי שעל הלוח.</p>
+
+      <h2 style="margin:16px 0 0">מספר ערוצים מקבילי (K)</h2>
+      <div class="dwell-val" id="kVal">2</div>
+      <input type="range" id="k" min="1" max="8" step="1" value="2" aria-label="מספר ערוצים">
+      <div class="scale"><span>1</span><span>חזק</span><span>8</span><span>מפוזר</span></div>
+
+      <h2 style="margin:16px 0 0">רגישות (סף מעל רעש הרקע)</h2>
+      <div class="dwell-val" id="marginVal">12 dB</div>
+      <input type="range" id="margin" min="4" max="30" step="1" value="12" aria-label="סף רגישות">
+      <div class="scale"><span>4dB</span><span>12dB</span><span>30dB</span></div>
+
+      <h2 style="margin:16px 0 0">חלון שיבוש לכל סבב</h2>
+      <div class="dwell-val" id="jamwinVal">1.5 שניות</div>
+      <input type="range" id="jamwin" min="5" max="50" step="1" value="15" aria-label="חלון שיבוש">
+      <div class="scale"><span>0.5s</span><span>1.5s</span><span>5s</span></div>
+
+      <h2 style="margin:16px 0 0">הפעלה אוטומטית בהדלקה</h2>
+      <div class="seg" id="autostart">
+        <button data-as="0" class="active">כבוי</button>
+        <button data-as="1">פעיל<small>רק מתח → רץ לבד</small></button>
+      </div>
+      <p class="note">כשפעיל, הלוח נכנס לאוטומטי בכל הדלקה — "רק מתח ועובד". ברירת המחדל כבויה מטעמי בטיחות.</p>
+      <div class="applied" id="autoApplied"></div>
+    </div>
+
     <div class="card" style="margin-top:14px">
       <h2>עוצמת שידור</h2>
       <div class="power-val" id="powerVal">0 <small>dBm</small></div>
@@ -187,7 +221,9 @@ const DEVICE_NAME  = 'BLENDER-NET';
 const CMD_TX_POWER = 0x01, CMD_CONN_PARAM = 0x02, CMD_JAMMING = 0x06;
 // channel-scan commands
 const CMD_SCAN = 0x07, CMD_GOTO = 0x08, CMD_STEP = 0x09, CMD_LOCK = 0x0A, CMD_DWELL = 0x0B;
-const MODE_OFF = 0, MODE_SCAN = 1, MODE_LOCK = 2;
+// autonomous (AUTO) commands
+const CMD_AUTO = 0x0C, CMD_K = 0x0D, CMD_MARGIN = 0x0E, CMD_JAMWIN = 0x0F, CMD_AUTOSTART = 0x12;
+const MODE_OFF = 0, MODE_SCAN = 1, MODE_LOCK = 2, MODE_AUTO = 3;
 const N_CH = 40;
 // Tx power levels supported by nRF52840
 const STEPS  = [-40, -20, -16, -12, -8, -4, 0, 2, 4, 5, 6, 7, 8];
@@ -352,17 +388,22 @@ function renderScanFromValue(v) {
 }
 function onStatus(ev) { renderScanFromValue(ev.target.value); }
 
-const MODE_TXT = { 0: 'כבוי', 1: 'סורק', 2: 'נעול' };
-const MODE_CLS = { 0: '', 1: 'scan', 2: 'lock' };
+const MODE_TXT = { 0: 'כבוי', 1: 'סורק', 2: 'נעול', 3: 'אוטומטי' };
+const MODE_CLS = { 0: '', 1: 'scan', 2: 'lock', 3: 'auto' };
 
 function renderScan() {
   const { ch, mode, dwell } = scan;
   const freq = chFreq(ch);
   if (mode === MODE_OFF) {
     $('scanCh').innerHTML = '— <small>לא פעיל</small>';
+  } else if (mode === MODE_AUTO) {
+    $('scanCh').innerHTML = `ערוץ ${ch} <small>(${freq} MHz) · ננעל אוטומטית</small>`;
   } else {
     $('scanCh').innerHTML = `ערוץ ${ch} <small>(${freq} MHz)</small>`;
   }
+  // reflect AUTO state on its toggle
+  document.querySelectorAll('#auto button').forEach(b =>
+    b.classList.toggle('active', Number(b.dataset.auto) === (mode === MODE_AUTO ? 1 : 0)));
   $('scanMode').textContent = MODE_TXT[mode] || '—';
   $('scanMode').className = 'scan-mode ' + (MODE_CLS[mode] || '');
 
@@ -392,8 +433,13 @@ function setDwellLabel(s) { $('dwell').value = s; $('dwellVal').textContent = s 
 function restartCountdown() {
   stopCountdown();
   if (scan.mode !== MODE_SCAN) {
-    $('scanBar').style.width = scan.mode === MODE_LOCK ? '100%' : '0%';
-    $('scanBarTxt').textContent = scan.mode === MODE_LOCK ? 'נעול — ללא התקדמות' : '';
+    if (scan.mode === MODE_LOCK) {
+      $('scanBar').style.width = '100%'; $('scanBarTxt').textContent = 'נעול — ללא התקדמות';
+    } else if (scan.mode === MODE_AUTO) {
+      $('scanBar').style.width = '100%'; $('scanBarTxt').textContent = 'אוטומטי — עוקב אחרי אנרגיה בפס';
+    } else {
+      $('scanBar').style.width = '0%'; $('scanBarTxt').textContent = '';
+    }
     return;
   }
   tickBar();
@@ -445,6 +491,25 @@ $('dwell').addEventListener('change', e => {
   const s = Number(e.target.value); scan.dwell = s;
   send(CMD_DWELL, s); $('scanApplied').textContent = `זמן לכל ערוץ: ${s}s`;
 });
+
+// --- wire up: AUTO (autonomous energy-tracking) ---
+document.querySelectorAll('#auto button').forEach(b => b.addEventListener('click', () => {
+  const on = Number(b.dataset.auto);
+  send(CMD_AUTO, on);
+  $('autoApplied').textContent = on ? '⚠️ מצב אוטומטי פעיל — עוקב ומשבש' : 'אוטומטי כבוי';
+}));
+document.querySelectorAll('#autostart button').forEach(b => b.addEventListener('click', () => {
+  const on = Number(b.dataset.as);
+  document.querySelectorAll('#autostart button').forEach(x => x.classList.toggle('active', Number(x.dataset.as) === on));
+  send(CMD_AUTOSTART, on);
+  $('autoApplied').textContent = on ? 'הפעלה בהדלקה: פעיל' : 'הפעלה בהדלקה: כבוי';
+}));
+$('k').addEventListener('input', e => $('kVal').textContent = e.target.value);
+$('k').addEventListener('change', e => { send(CMD_K, Number(e.target.value)); $('autoApplied').textContent = `ערוצים מקבילי: ${e.target.value}`; });
+$('margin').addEventListener('input', e => $('marginVal').textContent = e.target.value + ' dB');
+$('margin').addEventListener('change', e => { send(CMD_MARGIN, Number(e.target.value)); $('autoApplied').textContent = `רגישות: ${e.target.value} dB`; });
+$('jamwin').addEventListener('input', e => $('jamwinVal').textContent = (Number(e.target.value)/10).toFixed(1) + ' שניות');
+$('jamwin').addEventListener('change', e => { send(CMD_JAMWIN, Number(e.target.value)); $('autoApplied').textContent = `חלון שיבוש: ${(Number(e.target.value)/10).toFixed(1)}s`; });
 
 // build the 40-channel grid (click = jump + lock)
 (function buildGrid() {
