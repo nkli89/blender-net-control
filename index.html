@@ -54,6 +54,32 @@
   .err { color: var(--err); }
   .unsupported { border-color: var(--err); }
   .controls[aria-disabled=true] { opacity: .5; pointer-events: none; }
+
+  /* --- channel-scan feature --- */
+  .scan-head { text-align: center; }
+  .scan-ch { font-size: 40px; font-weight: 700; font-variant-numeric: tabular-nums; direction: ltr; line-height: 1.1; }
+  .scan-ch small { font-size: 16px; color: var(--muted); font-weight: 500; }
+  .scan-mode { display: inline-block; margin-top: 4px; font-size: 13px; font-weight: 600;
+    padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .scan-mode.scan { color: var(--warn); border-color: var(--warn); }
+  .scan-mode.lock { color: var(--err); border-color: var(--err); }
+  .bar { height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; margin: 12px 0 2px; }
+  .bar > i { display: block; height: 100%; width: 0%; background: var(--accent);
+    transition: width .95s linear; }
+  .bar-txt { text-align: center; color: var(--muted); font-size: 12px; direction: ltr; min-height: 1.1em; }
+  .transport { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 14px; }
+  .transport button { background: transparent; color: var(--text); border: 1px solid var(--line); padding: 14px 6px; }
+  .transport button.lock-on { background: var(--err); color: #fff; border-color: var(--err); }
+  .run { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .run .start.active { background: var(--warn); color: #0b0d10; }
+  .grid40 { display: grid; grid-template-columns: repeat(10, 1fr); gap: 5px; margin-top: 14px; direction: ltr; }
+  .grid40 button { padding: 0; aspect-ratio: 1; border-radius: 7px; font-size: 11px; font-weight: 600;
+    background: transparent; color: var(--muted); border: 1px solid var(--line); }
+  .grid40 button.cur { background: var(--err); color: #fff; border-color: var(--err); }
+  .grid40 button.adv { border-color: var(--accent); color: var(--accent); }
+  .dwell-val { text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .warn-box { font-size: 12.5px; color: var(--warn); border: 1px solid var(--warn); border-radius: 10px;
+    padding: 8px 10px; margin-top: 12px; line-height: 1.4; }
 </style>
 </head>
 <body>
@@ -79,7 +105,42 @@
   </div>
 
   <div class="controls" id="controls" aria-disabled="true">
+
+    <!-- ===== channel-scan (HOLD) ===== -->
     <div class="card">
+      <h2>שיבוש לפי ערוצים — סריקת HOLD</h2>
+      <div class="scan-head">
+        <div class="scan-ch" id="scanCh">— <small>לא פעיל</small></div>
+        <span class="scan-mode" id="scanMode">כבוי</span>
+      </div>
+      <div class="bar"><i id="scanBar"></i></div>
+      <div class="bar-txt" id="scanBarTxt"></div>
+
+      <div class="run">
+        <button class="start" id="startScan">▶ התחל סריקה</button>
+        <button class="secondary" id="stopScan">⏹ עצור</button>
+      </div>
+      <div class="transport">
+        <button id="prevCh">⏮ הקודם</button>
+        <button id="lockBtn">🔒 נעל כאן</button>
+        <button id="nextCh">⏭ הבא</button>
+      </div>
+
+      <h2 style="margin:16px 0 0">זמן לכל ערוץ (dwell)</h2>
+      <div class="dwell-val" id="dwellVal">20 שניות</div>
+      <input type="range" id="dwell" min="1" max="60" step="1" value="20" aria-label="זמן לכל ערוץ">
+      <div class="scale"><span>1s</span><span>20s</span><span>60s</span></div>
+
+      <h2 style="margin:16px 0 0">קפיצה ונעילה ידנית (0–39)</h2>
+      <div class="grid40" id="grid40"></div>
+
+      <div class="warn-box" id="selfJamWarn" hidden>
+        ⚠️ נעילה על הערוץ שעליו קישור השליטה עצמו משדר עלולה לנתק אותך מההתקן.
+      </div>
+      <div class="applied" id="scanApplied"></div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
       <h2>עוצמת שידור</h2>
       <div class="power-val" id="powerVal">0 <small>dBm</small></div>
       <input type="range" id="power" min="0" max="12" step="1" value="6" aria-label="עוצמת שידור">
@@ -102,7 +163,7 @@
     </div>
 
     <div class="card" style="margin-top:14px">
-      <h2>שיבוש (Jamming)</h2>
+      <h2>שיבוש הצפה (ערוצי פרסום)</h2>
       <div class="seg" id="jam">
         <button data-jam="0" class="active">כבוי</button>
         <button data-jam="1">הפעל<small>שידור רצוף, עוצמה מקסימלית</small></button>
@@ -121,13 +182,23 @@
 <script>
 const SERVICE_UUID = 'b1e0de00-0001-4c4e-8e7a-4e4554000000';
 const CONTROL_UUID = 'b1e0de00-0001-4c4e-8e7a-4e4554000001';
+const STATUS_UUID  = 'b1e0de00-0001-4c4e-8e7a-4e4554000002';
 const DEVICE_NAME  = 'BLENDER-NET';
 const CMD_TX_POWER = 0x01, CMD_CONN_PARAM = 0x02, CMD_JAMMING = 0x06;
+// channel-scan commands
+const CMD_SCAN = 0x07, CMD_GOTO = 0x08, CMD_STEP = 0x09, CMD_LOCK = 0x0A, CMD_DWELL = 0x0B;
+const MODE_OFF = 0, MODE_SCAN = 1, MODE_LOCK = 2;
+const N_CH = 40;
 // Tx power levels supported by nRF52840
 const STEPS  = [-40, -20, -16, -12, -8, -4, 0, 2, 4, 5, 6, 7, 8];
+const chFreq = ch => 2402 + 2 * ch; // MHz, linear DTM channel map
 
 const $ = id => document.getElementById(id);
-let device = null, chr = null, busy = false, pending = null;
+let device = null, chr = null, statusChr = null, busy = false, pending = null;
+
+// live scan state (driven by notify + local countdown)
+let scan = { ch: 0, mode: MODE_OFF, left: 0, dwell: 20 };
+let countTimer = null, dwellDragging = false;
 
 function log(msg, isErr) {
   const t = new Date().toLocaleTimeString('he-IL', { hour12: false });
@@ -164,13 +235,13 @@ async function connect() {
     setStatus('busy', 'מתחבר…');
 
     // iOS sometimes fails the first GATT attempt; retry a few times
-    let server;
+    let server, svc;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         step = 'gatt.connect #' + attempt;
         server = await device.gatt.connect();
         step = 'service #' + attempt;
-        const svc = await server.getPrimaryService(SERVICE_UUID);
+        svc = await server.getPrimaryService(SERVICE_UUID);
         step = 'characteristic #' + attempt;
         chr = await svc.getCharacteristic(CONTROL_UUID);
         break;
@@ -184,6 +255,20 @@ async function connect() {
     setStatus('on', 'מחובר ל-' + DEVICE_NAME);
     log('connected');
     await readLast();
+
+    // Status notify is optional: present only once the new firmware is flashed.
+    statusChr = null;
+    try {
+      statusChr = await svc.getCharacteristic(STATUS_UUID);
+      await statusChr.startNotifications();
+      statusChr.removeEventListener('characteristicvaluechanged', onStatus);
+      statusChr.addEventListener('characteristicvaluechanged', onStatus);
+      try { renderScanFromValue(await statusChr.readValue()); } catch (_) {}
+      log('channel status: notify on');
+    } catch (e) {
+      log('no status characteristic — channel display will update on firmware support', false);
+      $('scanBarTxt').textContent = 'ממתין לקושחה שתומכת בדיווח ערוץ';
+    }
   } catch (e) {
     setStatus('off', 'לא מחובר');
     if (e.name !== 'NotFoundError') log(`${step}: ${errText(e)}`, true);
@@ -205,7 +290,10 @@ async function readLast() {
 }
 
 function onDisconnected() {
-  chr = null;
+  chr = null; statusChr = null;
+  stopCountdown();
+  scan = { ch: 0, mode: MODE_OFF, left: 0, dwell: scan.dwell };
+  renderScan();
   setStatus('off', 'החיבור נותק');
   log('disconnected');
 }
@@ -251,7 +339,79 @@ function showJamming(on) {
     b.classList.toggle('active', Number(b.dataset.jam) === (on ? 1 : 0)));
 }
 
-// --- wire up ---
+// ===== channel-scan logic =====
+function renderScanFromValue(v) {
+  if (!v || v.byteLength < 2) return;
+  scan.ch    = v.getUint8(0);
+  scan.mode  = v.getUint8(1);
+  scan.left  = v.byteLength > 2 ? v.getUint8(2) : 0;
+  const dw   = v.byteLength > 3 ? v.getUint8(3) : scan.dwell;
+  if (dw >= 1 && dw <= 60) { scan.dwell = dw; if (!dwellDragging) setDwellLabel(dw); }
+  renderScan();
+  restartCountdown();
+}
+function onStatus(ev) { renderScanFromValue(ev.target.value); }
+
+const MODE_TXT = { 0: 'כבוי', 1: 'סורק', 2: 'נעול' };
+const MODE_CLS = { 0: '', 1: 'scan', 2: 'lock' };
+
+function renderScan() {
+  const { ch, mode, dwell } = scan;
+  const freq = chFreq(ch);
+  if (mode === MODE_OFF) {
+    $('scanCh').innerHTML = '— <small>לא פעיל</small>';
+  } else {
+    $('scanCh').innerHTML = `ערוץ ${ch} <small>(${freq} MHz)</small>`;
+  }
+  $('scanMode').textContent = MODE_TXT[mode] || '—';
+  $('scanMode').className = 'scan-mode ' + (MODE_CLS[mode] || '');
+
+  // transport / run button states
+  $('startScan').classList.toggle('active', mode === MODE_SCAN);
+  const locked = mode === MODE_LOCK;
+  $('lockBtn').classList.toggle('lock-on', locked);
+  $('lockBtn').textContent = locked ? '🔓 שחרר' : '🔒 נעל כאן';
+
+  // 40-dot grid
+  document.querySelectorAll('#grid40 button').forEach(b => {
+    const c = Number(b.dataset.ch);
+    b.classList.toggle('cur', mode !== MODE_OFF && c === ch);
+    b.classList.toggle('adv', c === 37 || c === 38 || c === 39);
+  });
+
+  if (mode === MODE_OFF) {
+    $('scanBar').style.width = '0%';
+    $('scanBarTxt').textContent = statusChr ? '' : $('scanBarTxt').textContent;
+  }
+  // self-jam warning: current channel in the BLE data range the link may use
+  $('selfJamWarn').hidden = (mode === MODE_OFF);
+}
+
+function setDwellLabel(s) { $('dwell').value = s; $('dwellVal').textContent = s + ' שניות'; }
+
+function restartCountdown() {
+  stopCountdown();
+  if (scan.mode !== MODE_SCAN) {
+    $('scanBar').style.width = scan.mode === MODE_LOCK ? '100%' : '0%';
+    $('scanBarTxt').textContent = scan.mode === MODE_LOCK ? 'נעול — ללא התקדמות' : '';
+    return;
+  }
+  tickBar();
+  countTimer = setInterval(() => {
+    scan.left = Math.max(0, scan.left - 1);
+    tickBar();
+    if (scan.left <= 0) stopCountdown(); // next notify will resync on channel change
+  }, 1000);
+}
+function tickBar() {
+  const dw = scan.dwell || 20;
+  const pct = Math.max(0, Math.min(100, ((dw - scan.left) / dw) * 100));
+  $('scanBar').style.width = pct + '%';
+  $('scanBarTxt').textContent = `נותרו ${scan.left}s · ערוץ הבא בעוד ${scan.left}s`;
+}
+function stopCountdown() { if (countTimer) { clearInterval(countTimer); countTimer = null; } }
+
+// --- wire up: power / mode / jam (unchanged) ---
 $('power').max = STEPS.length - 1;
 $('power').value = STEPS.indexOf(0);
 $('power').addEventListener('input', e => showPower(STEPS[e.target.value]));
@@ -267,6 +427,41 @@ document.querySelectorAll('#jam button').forEach(b => b.addEventListener('click'
 }));
 $('connectBtn').addEventListener('click', connect);
 $('disconnectBtn').addEventListener('click', () => device && device.gatt.disconnect());
+
+// --- wire up: channel scan ---
+$('startScan').addEventListener('click', () => { send(CMD_SCAN, 0x01); $('scanApplied').textContent = 'סריקה הופעלה'; });
+$('stopScan').addEventListener('click',  () => { send(CMD_SCAN, 0x00); $('scanApplied').textContent = 'עצור'; });
+$('prevCh').addEventListener('click',    () => send(CMD_STEP, 0x00));
+$('nextCh').addEventListener('click',    () => send(CMD_STEP, 0x01));
+$('lockBtn').addEventListener('click',   () => {
+  const toLock = scan.mode !== MODE_LOCK;
+  send(CMD_LOCK, toLock ? 0x01 : 0x00);
+  $('scanApplied').textContent = toLock ? 'נעול על הערוץ הנוכחי' : 'חזרה לסריקה';
+});
+$('dwell').addEventListener('pointerdown', () => dwellDragging = true);
+$('dwell').addEventListener('input', e => { setDwellLabel(Number(e.target.value)); });
+$('dwell').addEventListener('change', e => {
+  dwellDragging = false;
+  const s = Number(e.target.value); scan.dwell = s;
+  send(CMD_DWELL, s); $('scanApplied').textContent = `זמן לכל ערוץ: ${s}s`;
+});
+
+// build the 40-channel grid (click = jump + lock)
+(function buildGrid() {
+  const g = $('grid40');
+  for (let c = 0; c < N_CH; c++) {
+    const b = document.createElement('button');
+    b.dataset.ch = c; b.textContent = c;
+    b.title = `ערוץ ${c} · ${chFreq(c)} MHz`;
+    b.addEventListener('click', () => {
+      send(CMD_GOTO, c);              // jump + auto-lock (per spec)
+      $('scanApplied').textContent = `קפיצה ונעילה: ערוץ ${c} (${chFreq(c)} MHz)`;
+    });
+    g.appendChild(b);
+  }
+})();
+
+renderScan();
 
 if (!navigator.bluetooth) {
   $('noBt').hidden = false;
